@@ -100,14 +100,19 @@ def plot_schedule(
                 return cap
         return capacity.get(res, 1)
 
-    # daily demand per resource (tasks only - buffers consume no resources)
-    demand = defaultdict(lambda: defaultdict(int))
+    # daily demand per resource (tasks only - buffers consume no resources).
+    # Demand is summed quantity (Phase 5's optional 'id:qty' token), not
+    # task-count.
+    demand = defaultdict(lambda: defaultdict(float))
     for r in rows:
         if r["type"] != "task":
             continue
-        for res in split_ids(field(r, "resource_ids", "resources")):
+        res_ids, allocations = io.parse_resource_tokens(field(r, "resource_ids", "resources"))
+        allocations = allocations or {}
+        for res in res_ids:
+            qty = allocations.get(res, 1)
             for day in range(r["start"], r["finish"]):
-                demand[res][day] += 1
+                demand[res][day] += qty
     resources = sorted(set(demand) | set(capacity) | set(overrides))
     show_util = show_util and bool(resources)
 
@@ -325,7 +330,7 @@ def plot_schedule(
                     axu.text(
                         day + 0.5,
                         y,
-                        str(d),
+                        f"{d:g}",  # whole quantities print as "3", not "3.0"
                         ha="center",
                         va="center",
                         fontsize=6,

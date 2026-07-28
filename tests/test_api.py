@@ -197,7 +197,10 @@ def test_validation_codes_bad_network():
     assert set(cycle.task_ids) == {"A", "B"}
 
 
-def test_fractional_allocation_rejected():
+def test_fractional_allocation_accepted():
+    """Phase 5: a fraction < 1 (time-share) is valid, not rejected - the
+    whole-1-only rule this test used to assert is exactly what Phase 5
+    replaced."""
     net = network_from_json(
         {
             "tasks": [{"id": 1, "optimal_duration": 3, "resources": {"7": 0.5}}],
@@ -205,8 +208,53 @@ def test_fractional_allocation_rejected():
         }
     )
     report = validate_network(net)
-    assert "E_FRACTIONAL_ALLOCATION" in codes(report)
-    issue = next(i for i in report.issues if i.code == "E_FRACTIONAL_ALLOCATION")
+    assert report.ok, [i.message for i in report.errors]
+    assert "E_BAD_ALLOCATION" not in codes(report)
+    assert "E_ALLOCATION_EXCEEDS_CAPACITY" not in codes(report)
+
+
+def test_whole_number_pool_allocation_accepted():
+    """Phase 5: a task may draw more than 1 whole unit from a pooled
+    resource, as long as it doesn't exceed that resource's own capacity."""
+    net = network_from_json(
+        {
+            "tasks": [{"id": 1, "optimal_duration": 3, "resources": {"crew": 3}}],
+            "resources": [{"id": "crew", "capacity": 4}],
+        }
+    )
+    report = validate_network(net)
+    assert report.ok, [i.message for i in report.errors]
+
+
+def test_allocation_exceeding_capacity_rejected():
+    """A task asking for more units than the resource has at all could
+    never be satisfied, regardless of contention with other tasks."""
+    net = network_from_json(
+        {
+            "tasks": [{"id": 1, "optimal_duration": 3, "resources": {"crew": 5}}],
+            "resources": [{"id": "crew", "capacity": 4}],
+        }
+    )
+    report = validate_network(net)
+    assert "E_ALLOCATION_EXCEEDS_CAPACITY" in codes(report)
+    issue = next(i for i in report.issues if i.code == "E_ALLOCATION_EXCEEDS_CAPACITY")
+    assert issue.task_ids == ("1",)
+    assert issue.resource_ids == ("crew",)
+
+
+@pytest.mark.parametrize("bad_alloc", [0, -1, "not-a-number"])
+def test_bad_allocation_rejected(bad_alloc):
+    """Non-numeric or non-positive allocations are rejected - the only
+    numeric constraints left are positive, and <= the resource's capacity."""
+    net = network_from_json(
+        {
+            "tasks": [{"id": 1, "optimal_duration": 3, "resources": {"7": bad_alloc}}],
+            "resources": [{"id": 7}],
+        }
+    )
+    report = validate_network(net)
+    assert "E_BAD_ALLOCATION" in codes(report)
+    issue = next(i for i in report.issues if i.code == "E_BAD_ALLOCATION")
     assert issue.task_ids == ("1",)
     assert issue.resource_ids == ("7",)
 

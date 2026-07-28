@@ -75,7 +75,7 @@ class Net:
     """The engine's working view of a Network."""
 
     def __init__(self, network: Network):
-        self.T = {}  # tid -> dict(name, dur, links, res, url, predstr)
+        self.T = {}  # tid -> dict(name, dur, links, res, qty, url, predstr)
         for t in network.tasks:
             try:
                 dur = t.duration
@@ -91,6 +91,7 @@ class Net:
             # mechanical 50% assumption (reported in the summary).
             delta = max(realistic - dur, 0) if realistic is not None else dur
             stated = realistic is not None and t.optimal_duration not in (None, "")
+            allocations = t.allocations or {}
             self.T[t.id] = {
                 "name": t.name,
                 "dur": dur,
@@ -100,6 +101,10 @@ class Net:
                 "links": [(lnk.pred_id, lnk.type, lnk.lag) for lnk in t.links],
                 "predstr": t.predecessor_notation(),
                 "res": list(t.resource_ids),
+                # Phase 5: units of each resource's daily capacity this task
+                # consumes - covers every id in "res" (missing = default 1),
+                # so callers never need a second .get() fallback.
+                "qty": {rid: allocations.get(rid, 1) for rid in t.resource_ids},
                 "url": t.url or "",
             }
         try:
@@ -152,10 +157,14 @@ class Net:
         return self.caps.get(res, 1)
 
     def cal_ok(self, tid, start):
-        """Calendar walls only: every day of the span has capacity >= 1."""
+        """Calendar walls only: every day of the span has capacity >= the
+        quantity this task needs of that resource (Phase 5; default 1)."""
         if start < 0:
             return False
-        return all(self.cap_on(r, d) >= 1 for r in self.T[tid]["res"] for d in range(start, start + self.T[tid]["dur"]))
+        qty = self.T[tid]["qty"]
+        return all(
+            self.cap_on(r, d) >= qty[r] for r in self.T[tid]["res"] for d in range(start, start + self.T[tid]["dur"])
+        )
 
     def earliest_window(self, tid, lo):
         """Earliest start >= lo whose whole span passes cal_ok, or None if
@@ -254,16 +263,27 @@ def try_schedule(net, T):
         return True
 
     for _ in range(500):
-        demand = defaultdict(lambda: defaultdict(int))
+        # Phase 5: demand is summed quantity, not task-count - a task
+        # drawing 3 units of a 4-capacity crew counts as 3, not 1.
+        demand = defaultdict(lambda: defaultdict(float))
         for i in ids:
             for r in net.T[i]["res"]:
                 for d in range(start[i], start[i] + dur[i]):
-                    demand[r][d] += 1
+                    demand[r][d] += net.T[i]["qty"][r]
         overload = [(d, r) for r in demand for d in demand[r] if demand[r][d] > net.cap_on(r, d)]
         if not overload:
             return start
         day, res = max(overload, key=lambda x: (x[0], [-ord(c) for c in x[1]]))
         active = sorted(i for i in ids if res in net.T[i]["res"] and start[i] <= day < start[i] + dur[i])
+        # NOTE: ranking is still by chain position alone, blind to how much
+        # each active task's own quantity contributes to the overload - it
+        # always moves the single least-critical task regardless of size.
+        # With unit quantities that's also "the task contributing the least
+        # demand", so it still converges (if more slowly than an
+        # ideal choice) rather than being wrong; a task whose quantity
+        # exceeds the shortfall on its own may need more than one pass to
+        # clear it. Left as a possible future refinement rather than
+        # reworked here - flagged in PLAN.md Phase 5.
         ranked = sorted(active, key=lambda i: (-net.path_through[i], -(start[i] + dur[i]), i))
         keeper, mover = ranked[0], ranked[-1]
         s = start[keeper] - dur[mover]
@@ -472,12 +492,12 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
         for m, s in new.items():
             if not net.cal_ok(m, s):
                 return None
-        demand = defaultdict(lambda: defaultdict(int))
+        demand = defaultdict(lambda: defaultdict(float))
         for i in ids:
             s = new.get(i, start[i])
             for r in net.T[i]["res"]:
                 for dd in range(s, s + dur[i]):
-                    demand[r][dd] += 1
+                    demand[r][dd] += net.T[i]["qty"][r]
         for r in demand:
             for dd, n in demand[r].items():
                 if n > net.cap_on(r, dd):
@@ -586,7 +606,7 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
                 "finish": fin[i],
                 "duration": dur[i],
                 "realistic_duration": net.T[i]["realistic"],
-                "resource_ids": ";".join(net.T[i]["res"]),
+                "resource_ids": io.render_resource_tokens(net.T[i]["res"], net.T[i]["qty"]),
                 "predecessor_ids": out_preds(i, net.T[i]["predstr"]),
                 "url": net.T[i]["url"],
             }

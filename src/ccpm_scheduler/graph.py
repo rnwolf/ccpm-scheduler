@@ -56,6 +56,26 @@ def _split_resources(s):
     return [x.strip() for x in (s or "").replace(",", ";").split(";") if x.strip()]
 
 
+def _split_resource_tokens(s):
+    """Like _split_resources, but pairs each id with its quantity (Phase 5's
+    optional 'id:qty' suffix, default 1). Uses rpartition so an id that
+    happens to contain a literal ':' is only treated as having a quantity
+    suffix if what follows the last ':' actually parses as a number -
+    otherwise the whole token is kept as the id, unchanged from pre-Phase-5
+    behavior."""
+    out = []
+    for tok in _split_resources(s):
+        rid, sep, qty_str = tok.rpartition(":")
+        if sep:
+            try:
+                out.append((rid, float(qty_str)))
+                continue
+            except ValueError:
+                pass
+        out.append((tok, 1))
+    return out
+
+
 def _node_style(row, feed_color):
     if row.type == "project_buffer":
         return PB_COLOR, "#8a7500", True, "box"
@@ -98,7 +118,7 @@ def _graph_data(schedule: Schedule, critical_label, tasks=None):
 
     ids = {r.id for r in rows}
     nodes, edges = [], []
-    all_resources = sorted({res for r in rows for res in _split_resources(r.resource_ids)})
+    all_resources = sorted({rid for r in rows for rid, _ in _split_resource_tokens(r.resource_ids)})
 
     for r in rows:
         background, border, dashed_border, shape = _node_style(r, feed_color)
@@ -134,8 +154,13 @@ def _graph_data(schedule: Schedule, critical_label, tasks=None):
                     "finish": r.finish,
                     "duration": r.duration,
                     "realistic": r_realistic,
-                    "resources": ", ".join(_split_resources(r.resource_ids)),
-                    "resource_list": _split_resources(r.resource_ids),
+                    # "resources" shows quantity (Phase 5) when a resource
+                    # has a non-default one; "resource_list" stays bare ids
+                    # since the JS filter matches against it by id only.
+                    "resources": ", ".join(
+                        f"{rid} ({qty:g})" if qty != 1 else rid for rid, qty in _split_resource_tokens(r.resource_ids)
+                    ),
+                    "resource_list": [rid for rid, _ in _split_resource_tokens(r.resource_ids)],
                     "predecessors": r.predecessor_ids.replace(";", "; "),
                     "url": r.url,
                 },

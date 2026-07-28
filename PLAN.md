@@ -134,12 +134,30 @@ design; complete tasks are excluded, buffers never exported, and fractional
 allocations surface this package's E_FRACTIONAL_ALLOCATION error. 11 tests in
 our-planner mirror the worked example (CC 30d, PB 15, promise day 45).
 
-## Phase 5 — Per-task resource quantity / pooled resources (planned 2026-07-28)
+## Phase 5 — Per-task resource quantity / pooled resources — done
 
-Status: reviewed and planned with our-planner (real scenario: crews with
-capacity 2-6 - e.g. "Structural Steel Crew" capacity 4 - where a single task
-needs a specific number of units, not just "uses this resource"). No code
-yet - this section is the agreed design to build against.
+**Done (2026-07-28, not yet released/version-bumped).** Implemented as
+planned below - real scenario: crews with capacity 2-6 (e.g. "Structural
+Steel Crew" capacity 4) where a single task needs a specific number of
+units, not just "uses this resource". `Task.allocations` generalized as
+designed (any positive number, not exceeding the resource's own capacity);
+`E_FRACTIONAL_ALLOCATION`'s old "must equal 1" rule replaced by
+`E_BAD_ALLOCATION` (non-numeric/non-positive) and
+`E_ALLOCATION_EXCEEDS_CAPACITY` (new); `io.py` gained
+`parse_resource_tokens`/`render_resource_tokens` (the `id:qty` notation,
+CSV *and* JSON dict-form, both now lenient on a bad value rather than
+crashing at load time - a pre-existing inconsistency fixed along the way);
+`build.py`'s two demand-accounting loops and `check.py`'s usage-accounting
+loop all sum quantity instead of counting tasks; `graph.py`/`plot.py` show
+quantity in the inspector/utilization panel. All 5 reference-project
+golden tests remain byte-identical (default allocation 1 is unchanged);
+22 new tests added (`tests/test_api.py`'s validation cases,
+`tests/test_phase5_allocations.py`'s build/check/io/link-type coverage).
+The overload move-selection heuristic in `build.py` (ranks by chain
+position, blind to how much demand moving a task relieves) was
+deliberately left as-is per the plan below - flagged in a code comment as
+a possible future refinement, not reworked, since it still converges
+correctly with variable quantities in every case tested.
 
 ### Problem
 

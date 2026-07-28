@@ -102,9 +102,17 @@ NETWORK_SCHEMA = {
                 "resources": {
                     "description": (
                         "Resource ids this task needs — at least one, or the "
-                        "task cannot contend for capacity. A map of "
-                        "id -> allocation is accepted, but every allocation "
-                        "must be exactly 1 in v1 (whole resources only)."
+                        "task cannot contend for capacity. A list/string form "
+                        "means 1 unit of each (the default). A map of "
+                        "id -> allocation (Phase 5) instead states how many "
+                        "units of that resource's daily capacity this task "
+                        "consumes: a whole number > 1 is a pool draw (e.g. 3 "
+                        "of a 4-capacity crew), a fraction < 1 is a "
+                        "time-share (e.g. 0.5 of one person) - same "
+                        "mechanism, either direction. Must be positive and "
+                        "not exceed that resource's own capacity. The "
+                        "equivalent CSV notation is 'id:qty' in the "
+                        "resource_ids column (a bare id defaults to 1)."
                     ),
                     "oneOf": [
                         {"type": "array", "items": _ID},
@@ -128,8 +136,10 @@ NETWORK_SCHEMA = {
                     "type": "integer",
                     "minimum": 1,
                     "default": 1,
-                    "description": "Concurrent tasks this resource can work "
-                    "(whole units in v1; >1 is unusual in CCPM).",
+                    "description": "Whole-unit pool size: how many units of "
+                    "this resource exist per day, shared across concurrent "
+                    "tasks (or drawn in varying quantity by one task, via "
+                    "its allocation - Phase 5).",
                 },
                 "url": {"type": "string"},
             },
@@ -205,7 +215,10 @@ SCHEDULE_SCHEMA = {
                 },
                 "resource_ids": {
                     "type": "string",
-                    "description": "';'-separated resource ids (empty for buffers and milestones).",
+                    "description": "';'-separated resource ids (empty for "
+                    "buffers and milestones). A token may be 'id:qty' "
+                    "(Phase 5) when that resource's allocation isn't 1 - a "
+                    "bare id means 1.",
                 },
                 "predecessor_ids": {
                     "type": "string",
@@ -256,7 +269,7 @@ REPORT_SCHEMA = {
                     "description": "Machine-readable issue code, stable "
                     "across versions (E_* = error, W_* = "
                     "warning), e.g. E_CYCLE, E_NO_RESOURCE, "
-                    "E_FRACTIONAL_ALLOCATION.",
+                    "E_ALLOCATION_EXCEEDS_CAPACITY.",
                 },
                 "severity": {"enum": ["error", "warning"]},
                 "message": {

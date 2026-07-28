@@ -8,9 +8,17 @@ The project network must be logically valid. Errors (exit 1):
   - unknown predecessor ids, malformed link tokens        E_UNKNOWN_PRED / E_MALFORMED_LINK
   - circular dependencies (the cycle is reported)         E_CYCLE
   - non-positive or non-numeric task durations            E_BAD_DURATION
-  - fractional durations/capacities/allocations           E_FRACTIONAL_DURATION /
-    (v1 schedules whole days and whole resources)         E_FRACTIONAL_CAPACITY /
-                                                          E_FRACTIONAL_ALLOCATION
+  - fractional durations/capacities                       E_FRACTIONAL_DURATION /
+    (v1 schedules whole days; capacity is a whole-unit    E_FRACTIONAL_CAPACITY
+    pool size)
+  - a task's per-resource allocation (Phase 5: how many   E_BAD_ALLOCATION /
+    units of that resource's daily capacity the task      E_ALLOCATION_EXCEEDS_CAPACITY
+    consumes) that is non-numeric or <= 0, or that
+    exceeds the resource's own capacity outright (it
+    could never be satisfied, even alone) - the value
+    itself need not be a whole number: a pool draw (e.g.
+    3 of a 4-capacity crew) and a time-share (e.g. 0.5 of
+    one person) are the same mechanism
   - tasks with no resources assigned — a task without     E_NO_RESOURCE
     a resource cannot contend for capacity, so it cannot
     participate properly in critical chain identification
@@ -21,7 +29,9 @@ The project network must be logically valid. Errors (exit 1):
     capacity, non-numeric rows
 
 Warnings (reported, exit still 0):
-  - resource capacity > 1 (unusual in CCPM)               W_CAPACITY_GT1
+  - resource capacity > 1 (a pooled resource - several    W_CAPACITY_GT1
+    tasks, or one task via Phase 5 allocation, may draw
+    from it concurrently)
   - non-FS dependency links (supported; buffer sizing on  W_NON_FS_LINK
     chains with SS/FF overlaps uses elapsed span)
   - legacy column names (predecessors/resources)          W_LEGACY_COLUMNS
@@ -86,7 +96,9 @@ def validate_network(net: Network) -> ValidationReport:
         elif cap > 1:
             rep.warning(
                 "W_CAPACITY_GT1",
-                f"resource {rid}: capacity {cap} > 1 is unusual in CCPM",
+                f"resource {rid}: capacity {cap} - a pooled resource, "
+                f"shared across concurrent tasks (or units within one task, "
+                f"via allocation)",
                 resource_ids=[rid],
             )
         caps[rid] = cap if cap is not None else 1
@@ -115,14 +127,22 @@ def validate_network(net: Network) -> ValidationReport:
                 task_ids=[tid],
             )
         for rid, alloc in (t.allocations or {}).items():
-            if alloc != 1:
+            if isinstance(alloc, bool) or not isinstance(alloc, (int, float)) or alloc <= 0:
                 rep.error(
-                    "E_FRACTIONAL_ALLOCATION",
-                    f"task {tid}: allocation {alloc} of resource {rid} is not "
-                    f"supported in v1 — the scheduler assigns exactly one "
-                    f"whole unit of each resource per task (allocation "
-                    f"must be 1); split the task, or drop the allocation "
-                    f"to 1 and model extra capacity via the calendar",
+                    "E_BAD_ALLOCATION",
+                    f"task {tid}: allocation {alloc!r} of resource {rid} must "
+                    f"be a positive number (units of that resource's daily "
+                    f"capacity this task consumes)",
+                    task_ids=[tid],
+                    resource_ids=[rid],
+                )
+            elif rid in caps and alloc > caps[rid]:
+                rep.error(
+                    "E_ALLOCATION_EXCEEDS_CAPACITY",
+                    f"task {tid}: allocation {alloc} of resource {rid} "
+                    f"exceeds that resource's own capacity ({caps[rid]}) - "
+                    f"it could never be satisfied, even with no contention "
+                    f"from other tasks",
                     task_ids=[tid],
                     resource_ids=[rid],
                 )

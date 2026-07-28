@@ -64,6 +64,52 @@ def split_tokens(s):
     return [x for x in (s or "").replace(";", " ").replace(",", " ").split() if x]
 
 
+def parse_resource_tokens(s):
+    """Split a resource_ids cell/string into (resource_ids, allocations).
+
+    Each token is a bare id (allocation 1, the default) or 'id:qty'
+    (Phase 5: how many units of that resource's daily capacity the task
+    consumes - a whole number > 1 is a pool draw, e.g. 3 of a 4-capacity
+    crew; a fraction < 1 is a time-share, e.g. 0.5 of one person - the same
+    mechanism at different points on one continuum). A malformed qty is
+    kept as the raw string, same as parse_number elsewhere, so
+    validate_network reports it (E_BAD_ALLOCATION) instead of this parser
+    silently dropping or crashing on it.
+
+    Returns allocations=None if every token was a bare id (the common,
+    pre-Phase-5 case) - only tokens with an explicit ':qty' are present in
+    the dict; a resource id missing from it defaults to 1.
+    """
+    resource_ids = []
+    allocations = {}
+    for tok in split_tokens(s):
+        rid, sep, qty_str = tok.partition(":")
+        resource_ids.append(rid)
+        if sep:
+            try:
+                allocations[rid] = float(qty_str)
+            except ValueError:
+                allocations[rid] = qty_str
+    return resource_ids, (allocations or None)
+
+
+def render_resource_tokens(resource_ids, allocations):
+    """Inverse of parse_resource_tokens: 'id:qty' for a resource with an
+    explicit (non-1) allocation, a bare id otherwise. Whole-number floats
+    print as ints ('4:3', not '4:3.0')."""
+    allocations = allocations or {}
+
+    def token(rid):
+        qty = allocations.get(rid, 1)
+        if qty == 1:
+            return str(rid)
+        if isinstance(qty, float) and qty.is_integer():
+            qty = int(qty)
+        return f"{rid}:{qty}"
+
+    return ";".join(token(rid) for rid in resource_ids)
+
+
 def iter_link_tokens(s, buffer_links=False):
     """[(token, Link-or-None), ...] — None marks a malformed token."""
     rx = SCHED_LINK_RE if buffer_links else INPUT_LINK_RE
@@ -147,6 +193,7 @@ def _load_tasks(tasks_path):
     for t in rows:
         pred_str = _first(t, "predecessor_ids", "predecessors")
         pred_str = "" if pred_str is None else pred_str
+        resource_ids, allocations = parse_resource_tokens(_first(t, "resource_ids", "resources") or "")
         tasks.append(
             Task(
                 id=t["id"],
@@ -154,7 +201,8 @@ def _load_tasks(tasks_path):
                 realistic_duration=parse_number(_first(t, "realistic_duration", "duration_safe", "duration")),
                 optimal_duration=parse_number(_first(t, "optimal_duration", "duration_aggressive")),
                 links=parse_links(pred_str),
-                resource_ids=split_tokens(_first(t, "resource_ids", "resources") or ""),
+                resource_ids=resource_ids,
+                allocations=allocations,
                 url=t.get("url", "") or "",
                 pred_str=pred_str,
             )
@@ -240,7 +288,10 @@ def network_from_json(data) -> Network:
             resource_ids = split_tokens(res)
         elif isinstance(res, dict):
             resource_ids = [str(k) for k in res]
-            allocations = {str(k): float(v) for k, v in res.items()}
+            # Lenient like the rest of this module (parse_number): a bad
+            # value is kept raw so validate_network reports it
+            # (E_BAD_ALLOCATION) instead of loading crashing on it.
+            allocations = {str(k): parse_number(v) for k, v in res.items()}
         else:
             resource_ids = [str(x) for x in res]
 
@@ -296,7 +347,11 @@ def network_to_json(net: Network) -> dict:
             "url": t.url,
         }
         if t.allocations is not None:
-            d["resources"] = dict(t.allocations)
+            # allocations may only cover a subset of resource_ids (Phase 5:
+            # a CSV "id:qty" token is only present for a non-default
+            # quantity) - merge rather than replace, or an id missing from
+            # allocations would silently vanish from the JSON output.
+            d["resources"] = {rid: t.allocations.get(rid, 1) for rid in t.resource_ids}
         out["tasks"].append(d)
     for r in net.resources:
         out["resources"].append({"id": r.id, "name": r.name, "capacity": r.capacity, "url": r.url})

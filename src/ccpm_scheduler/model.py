@@ -74,9 +74,16 @@ class Task:
     links: list[Link] = field(default_factory=list)
     resource_ids: list[str] = field(default_factory=list)
     url: str = ""
-    # fractional allocations (e.g. our-planner's {"r1": 0.5}) are carried so
-    # validation can reject them with a precise message; v1 schedules whole
-    # resources only
+    # Per-resource quantity: how many units of that resource's daily
+    # capacity this task consumes. A whole number > 1 is a pool draw (e.g.
+    # 3 of a 4-capacity crew); a fraction < 1 is a time-share (e.g. 0.5 of
+    # one person) - the same mechanism at different points on one
+    # continuum, not two features (Phase 5). Missing entries (a resource
+    # id with no key here) default to 1. Only present when the source
+    # (JSON dict-shaped "resources", or a CSV "id:qty" token) actually
+    # specified a non-default quantity for at least one resource;
+    # `validate_network` checks each value is positive and does not exceed
+    # that resource's own capacity (E_BAD_ALLOCATION / E_ALLOCATION_EXCEEDS_CAPACITY).
     allocations: dict[str, float] | None = None
     # original predecessor notation, preserved verbatim so it passes through
     # to schedule.csv unchanged; None means "synthesize from links"

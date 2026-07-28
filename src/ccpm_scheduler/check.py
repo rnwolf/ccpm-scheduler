@@ -211,12 +211,17 @@ def check_schedule(schedule: Schedule, network: Network) -> ValidationReport:
                     task_ids=[tid, pid],
                 )
 
-    # 4. resource capacity (day-by-day, calendar-aware)
-    usage = defaultdict(lambda: defaultdict(int))  # resource -> day -> demand
+    # 4. resource capacity (day-by-day, calendar-aware). Demand is summed
+    # quantity (Phase 5), not task-count - a row's own qty > capacity shows
+    # up here too (every day of that row alone already exceeds cap), so no
+    # separate check is needed for that case.
+    usage = defaultdict(lambda: defaultdict(float))  # resource -> day -> demand
     for r in sched:
         if r.type != "task":
             continue
-        for res in io.split_tokens(r.resource_ids):
+        res_ids, allocations = io.parse_resource_tokens(r.resource_ids)
+        allocations = allocations or {}
+        for res in res_ids:
             if res not in resources:
                 err(
                     "E_UNKNOWN_RESOURCE",
@@ -225,8 +230,9 @@ def check_schedule(schedule: Schedule, network: Network) -> ValidationReport:
                     resource_ids=[res],
                 )
                 continue
+            qty = allocations.get(res, 1)
             for day in range(r.start, r.finish):
-                usage[res][day] += 1
+                usage[res][day] += qty
     for res, days in usage.items():
         for day, demand in sorted(days.items()):
             cap = cap_on(res, day)
