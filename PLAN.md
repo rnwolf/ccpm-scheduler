@@ -134,13 +134,110 @@ design; complete tasks are excluded, buffers never exported, and fractional
 allocations surface this package's E_FRACTIONAL_ALLOCATION error. 11 tests in
 our-planner mirror the worked example (CC 30d, PB 15, promise day 45).
 
-## Phase 5 — Fractional resource assignments (Future / Open)
+## Phase 5 — Per-task resource quantity / pooled resources (planned 2026-07-28)
 
-Fractional capacity/allocation support in the leveler (float demand, float capacity,
-revisited tie-break rules, and determinism re-verified with golden tests).
-All initial planned packaging and feature phases (Phases 1 through 6) are complete.
-Fractional resource support is identified as the primary area for future improvement,
-to be prioritized and designed based on real-world usage and community feedback.
+Status: reviewed and planned with our-planner (real scenario: crews with
+capacity 2-6 - e.g. "Structural Steel Crew" capacity 4 - where a single task
+needs a specific number of units, not just "uses this resource"). No code
+yet - this section is the agreed design to build against.
+
+### Problem
+
+v1 only supports "one resource, exactly one whole unit, per task" -
+`Task.allocations` exists in the model but `validate_network` hard-rejects
+anything except `1` (`E_FRACTIONAL_ALLOCATION: alloc != 1`), and every
+demand/usage count in the engine is task-count, not quantity
+(`demand[r][d] += 1` in `build.py`, `usage[res][day] += 1` in `check.py`).
+`capacity > 1` today only means "N *different* tasks may each independently
+hold their own 1-unit claim" - not "one task may draw N units from a pool."
+The CSV path doesn't even parse a quantity notation at all: `io.py`'s
+`_load_tasks` does a bare `split_tokens(...)` on `resource_ids`, so an
+`id:qty` token becomes one malformed resource-id string, not a parse error
+or a quantity. Only the JSON path (`network_from_json`) understands a
+dict-shaped allocation, and only to reject non-1 values precisely.
+
+### Decisions (agreed)
+
+- **Generalize `Task.allocations`, don't add a second concept.** One
+  numeric field: any positive number is "units of a resource's daily
+  capacity this task consumes." A whole number >1 (pool draw, e.g. 3 of a
+  4-capacity crew) and a fraction <1 (time-share, e.g. 0.5 of one person)
+  are the same mechanism at different points on one continuum - not two
+  features. Default remains 1 (today's behavior, unchanged; every
+  currently-valid network stays valid).
+  - **Correction from the first pass of this plan**: allocation must NOT be
+    restricted to whole numbers - a whole-number-only rule would itself
+    reject the 0.5-of-one-person case this same design is meant to allow.
+    The only numeric constraints are: positive, and not exceeding the
+    resource's own capacity (below). `E_FRACTIONAL_ALLOCATION` as "not an
+    integer" is retired along with the old "must equal 1" rule - fractional
+    values are now a legitimate case, not an error.
+- **New validation error: allocation exceeding capacity.**
+  `E_ALLOCATION_EXCEEDS_CAPACITY` when a task's requested quantity is
+  greater than that resource's own base capacity (it could never be
+  satisfied, on any day, regardless of contention with other tasks) -
+  caught at `validate_network` time with a precise message, instead of
+  surfacing later as a vague build-time infeasibility.
+  - Remaining checks on the allocation value itself: must be numeric and
+    `> 0` (a new/renamed error code for non-numeric or non-positive values -
+    naming TBD when this is implemented, since `E_FRACTIONAL_ALLOCATION`'s
+    old meaning no longer applies).
+- **Bundle the CSV notation fix into this phase.** Without it, quantities
+  only work through our-planner's in-process "Schedule with CCPM..." (JSON)
+  flow - the manual round trip (`Export CCPM Network...` / external CLI /
+  `Import CCPM Schedule...`) would still silently mis-handle an `id:qty`
+  token. `id:qty` is exactly the notation our-planner's own CSV
+  import/export already writes.
+
+### Scope (once implementation starts)
+
+- `io.py`: `_load_tasks` parses `id:qty` from the CSV `resource_ids` column
+  into `resource_ids` + `allocations` (mirroring what `network_from_json`
+  already does for the JSON dict form). Schedule-row *output* gains the
+  same `id:qty` encoding so a quantity survives the round trip through
+  `schedule.csv` (needed by `check.py` below, which re-reads it from there).
+- `model.py`: update `Task.allocations`' docstring/semantics only - no
+  shape change, the field already exists.
+- `validate.py`: replace the `!= 1` check with the two rules above
+  (positive-numeric, and `<= resource capacity`). Reconsider
+  `W_CAPACITY_GT1`'s wording ("unusual in CCPM") now that pooled resources
+  are a first-class case rather than an oddity.
+- `build.py`: `Net.__init__` carries a per-task `{resource_id: qty}`
+  alongside the existing `res` list; `cal_ok`'s `cap_on(r,d) >= 1` becomes
+  `>= qty`; the leveling loop's `demand[r][d] += 1` becomes `+= qty`
+  (float-safe: demand/capacity comparison already tolerates float vs int).
+  Revisit the overload "which task to move" heuristic - it currently ranks
+  by chain position only, blind to how much demand moving a task actually
+  relieves; moving a 1-unit task doesn't fix an overload driven by a
+  3-unit task.
+- `check.py`: same `usage[res][day] += 1` → `+= qty` fix, parsed from the
+  (now quantity-aware) schedule.csv `resource_ids` string.
+- `graph.py` / `plot.py`: show quantity consumed (e.g. "3/4 units") instead
+  of bare resource-id membership, so the Gantt/utilization panel and
+  network diagram stay accurate once quantities vary.
+- `schema.py`: update JSON schema text referencing the old
+  `E_FRACTIONAL_ALLOCATION` rule.
+- Golden tests: existing goldens use allocation 1 throughout, so should
+  stay byte-identical: new tests needed for quantity > 1, a capacity-
+  exceeding rejection, and a fractional (<1) share, plus determinism
+  re-verified for the leveling loop with non-1 demand.
+
+### Downstream (tracked in our-planner's own repo)
+
+`ccpm_operations.py`'s `export_network_core` currently detects any
+allocation `!= 1` and warns "exported as a whole resource (CSV cannot
+express allocations...)", silently dropping the real value - that
+warning/truncation goes away for the now-valid range once this phase
+ships. The in-process `Schedule with CCPM...` flow's `E_FRACTIONAL_ALLOCATION`
+handling needs the same update. No our-planner *model* changes needed - it
+already stores arbitrary per-resource allocation values; the gap was only
+in how it talks to this package.
+
+### Versioning
+
+This only *loosens* validation - anything valid before stays valid, and
+previously-rejected non-1 quantities become accepted. Safe as a **minor**
+bump (e.g. 0.10.x → 0.11.0), not breaking.
 
 ## Phase 6 — Selectable buffer-sizing methods (agreed 2026-07-16) — done
 
