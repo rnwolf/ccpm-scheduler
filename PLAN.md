@@ -307,6 +307,113 @@ handling are documented in `docs/buffer-sizing.md` (written first,
   and uses CAP. Buffers remain manually resizable in our-planner before
   execution mode.
 
+## Phase 7 — Guaranteed single termination point + milestone tasks (planned 2026-07-29)
+
+Status: reviewed and planned with our-planner (real scenario: a project
+network that didn't converge to one endpoint - the user had to hand-build
+a terminating task, and invent a fake resource for it, to work around
+both gaps below). No code yet - this section is the agreed design to
+build against.
+
+### Problem 1: an unprotected merge into "the project end" leaves a task disconnected
+
+Confirmed by direct reproduction (not just code reading). A non-critical
+task with no successor at all (a genuine sink) is classified with
+`join=None` in `build.py` and is meant to merge into a synthesized
+zero-duration `FINISH` milestone via a feeding buffer - this is the
+documented "multiple exit points are fine" behavior. But
+`finish_needed = any(mg["join"] is None for mg in buffered)` only looks at
+**buffered** merges. When a sink task finishes with zero slack before the
+project's own end (no room for even a 1-day buffer), it's correctly
+flagged as `unprotected` in the summary - but then gets **no connection to
+anything**. Reproduced with two independent tasks of equal duration (one
+becomes critical, the other - a same-length sink - should merge at the
+project end): the sink's output row has `predecessor_ids=''`, no `FINISH`
+row is created at all, and `check_schedule` reports `ok: True` anyway (a
+second gap - see below).
+
+The asymmetry with a real `join` target is why this only affects
+`join=None`: an unprotected merge into an actual critical-chain task keeps
+its **original** direct edge (it already existed in the input, e.g. task
+F already listed task E as a predecessor) - unbuffered, but still
+connected. A `join=None` merge has no such pre-existing edge, because "the
+project end" isn't a real task until synthesized - buffered-only synthesis
+was the gap.
+
+### Problem 2: every task must have a resource, even a zero-duration milestone
+
+`E_NO_RESOURCE` unconditionally rejects any task with an empty resource
+list, and `E_BAD_DURATION` unconditionally rejects duration 0 - so a user
+wanting to mark their own project terminus (or any phase-gate milestone)
+must invent a task with a fake duration and a fake resource just to pass
+validation. But the engine's own synthesized `FINISH` node is *already*
+exactly this - duration 0, no resources - proving the scheduling logic
+handles it fine internally; the validation rules are stricter than the
+engine actually needs. `graph.py`'s `_node_style` already renders any
+`duration == 0` row as a diamond milestone shape, regardless of whether
+it's the synthetic `FINISH` or user-declared - the rendering layer is
+already prepared for this, only validation is blocking it.
+
+### Decisions (agreed)
+
+- **No new task type.** A milestone is just a task with duration 0 -
+  exactly the existing internal convention for `FINISH`, not a new field
+  or schema addition. `E_BAD_DURATION` allows 0 (still rejects negative or
+  non-numeric); `E_NO_RESOURCE` is skipped when duration is 0. A
+  0-duration task with resources given is still allowed (harmless - an
+  empty day range contends for nothing).
+- **`finish_needed` covers unprotected `join=None` merges too**, not just
+  buffered ones - so `FINISH` is synthesized whenever ANY sink task
+  terminates at the project end, protected or not.
+- **An unprotected `join=None` merge gets a direct (unbuffered) FS link to
+  `FINISH`** instead of being dropped - mirroring how an unprotected merge
+  into a real task keeps its original direct edge. The existing "no room
+  for a feeding buffer - effectively critical, watch closely" warning is
+  unchanged; the task is just no longer silently disconnected while that
+  warning is the only trace of what happened to it.
+- **New `check_schedule` rule**: every non-buffer task must reach the
+  critical chain, either directly or through a chain of FS/buffer links -
+  same severity as every other `check.py` finding (all are errors, no
+  warnings in this module today). This is a safety net directly motivated
+  by `check_schedule` returning `ok: True` on the disconnected-task
+  reproduction above - a case `build_schedule` should never produce again
+  after this phase, but the checker shouldn't rely on that being true
+  forever.
+
+### Scope (once implementation starts)
+
+- `validate.py`: `E_BAD_DURATION`'s `d < 1` check becomes `d < 0`
+  (0 explicitly allowed); `E_NO_RESOURCE` skipped when the task's
+  effective duration (same `optimal_duration` / `ceil(realistic/2)` logic
+  `Task.duration` already uses) is 0.
+- `build.py`: `finish_needed` computed from `merges` (all of them), not
+  just `buffered`; a new pass over `unprotected` merges with `join=None`
+  appends a plain (non-`:FB`) token into `merge_links["FINISH"]` for each
+  one's attach task - `out_preds("FINISH", last_cc)` already merges
+  `merge_links.get("FINISH", [])` into `FINISH`'s predecessor string, so
+  no change needed there once the entries exist.
+- `check.py`: new connectivity check - walk predecessor links (FS and
+  buffer types alike) from every task/buffer row and confirm each one has
+  a path to a critical-chain row (or is one itself). New issue code, e.g.
+  `E_DISCONNECTED_TASK`.
+- Golden tests: existing goldens have no zero-slack sink tasks, so should
+  stay byte-identical. New tests needed for: a zero-slack independent
+  task getting connected to a synthesized `FINISH` instead of dropped; a
+  0-duration/0-resource milestone task passing validation; `check_schedule`
+  catching a hand-tampered disconnected task via the new rule; a milestone
+  used as an explicit project terminus (predecessor of nothing, everything
+  else's chain feeds into it) producing the same single-termination-point
+  shape as today's implicit case.
+
+### Versioning
+
+Milestone support (problem 2) only loosens validation - safe as a minor
+change on its own. The connectivity fix (problem 1) changes `build_schedule`'s
+output for the specific edge case it was silently getting wrong (a
+previously-disconnected task now gets connected) - a correctness fix, not
+just a loosened acceptance rule. Bundled together: **minor** bump (new
+capability present), same reasoning as Phase 5.
+
 ## Cross-cutting
 
 - CI: golden tests + CLI contract tests (exit codes, `--json` shapes).
