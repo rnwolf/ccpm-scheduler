@@ -573,7 +573,11 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
     # No room for a buffer: never emit a zero-length one - flag the merge.
     unprotected = [mg for mg in merges if mg not in buffered]
 
-    finish_needed = any(mg["join"] is None for mg in buffered)
+    # Phase 7: a FINISH milestone is needed whenever ANY sink task merges
+    # into "the project end" - buffered or not. Before this, an unprotected
+    # join=None merge (zero slack before the project's own finish) got no
+    # FINISH at all and was left with no connection to anything.
+    finish_needed = any(mg["join"] is None for mg in merges)
     merge_links, reroute = defaultdict(list), defaultdict(set)
     for m, mg in enumerate(buffered, 1):
         mg["id"] = f"FB{m}"
@@ -584,6 +588,14 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
             # kept alongside it would bypass the buffer (feeder slippage
             # would push the join task instead of consuming buffer)
             reroute[mg["join"]].add(mg["attach"])
+    for mg in unprotected:
+        if mg["join"] is None:
+            # Unlike an unprotected merge into a real task (which keeps its
+            # original direct link - it already existed in the input), a
+            # join=None merge has no pre-existing edge to "the project end"
+            # to fall back on. Connect it directly (plain FS, no buffer -
+            # there was no room for one) instead of leaving it dangling.
+            merge_links["FINISH"].append(mg["attach"])
 
     # ---- emit schedule.csv ----
     def out_preds(tid, base):

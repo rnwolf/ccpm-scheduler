@@ -7,7 +7,8 @@ The project network must be logically valid. Errors (exit 1):
   - duplicate task or resource ids                        E_DUP_TASK / E_DUP_RESOURCE
   - unknown predecessor ids, malformed link tokens        E_UNKNOWN_PRED / E_MALFORMED_LINK
   - circular dependencies (the cycle is reported)         E_CYCLE
-  - non-positive or non-numeric task durations            E_BAD_DURATION
+  - negative or non-numeric task durations                E_BAD_DURATION
+    (0 is allowed - a milestone, Phase 7 - see below)
   - fractional durations/capacities                       E_FRACTIONAL_DURATION /
     (v1 schedules whole days; capacity is a whole-unit    E_FRACTIONAL_CAPACITY
     pool size)
@@ -22,6 +23,9 @@ The project network must be logically valid. Errors (exit 1):
   - tasks with no resources assigned — a task without     E_NO_RESOURCE
     a resource cannot contend for capacity, so it cannot
     participate properly in critical chain identification
+    (Phase 7: exempt for a duration-0 milestone task - the
+    same convention the engine's own synthesized FINISH
+    node already uses, no new task type needed)
   - unknown resource ids on tasks                         E_UNKNOWN_RESOURCE
   - non-positive resource capacity                        E_BAD_CAPACITY
   - calendar problems: unknown resource ids, from >= to,  E_CAL_*
@@ -120,12 +124,17 @@ def validate_network(net: Network) -> ValidationReport:
                 f"in v1 — durations are whole working days (round up)",
                 task_ids=[tid],
             )
-        elif why == "bad" or d < 1:
+        elif why == "bad" or d < 0:
             rep.error(
                 "E_BAD_DURATION",
-                f"task {tid}: duration must be a positive number of days (got {d_raw!r})",
+                f"task {tid}: duration must be zero (a milestone) or a positive number of days (got {d_raw!r})",
                 task_ids=[tid],
             )
+        # A duration-0 task is a milestone (Phase 7) - the same convention
+        # the engine's own synthesized FINISH node already uses. Only valid
+        # when the duration itself parsed cleanly; a bad/fractional value
+        # doesn't get a free pass here just because it also isn't >= 1.
+        is_milestone = why is None and d == 0
         for rid, alloc in (t.allocations or {}).items():
             if isinstance(alloc, bool) or not isinstance(alloc, (int, float)) or alloc <= 0:
                 rep.error(
@@ -169,12 +178,12 @@ def validate_network(net: Network) -> ValidationReport:
                 )
             links.append(link.pred_id)
         preds[tid] = links
-        if not t.resource_ids:
+        if not t.resource_ids and not is_milestone:
             rep.error(
                 "E_NO_RESOURCE",
                 f"task {tid}: no resources assigned — a task without a "
                 f"resource cannot contend for capacity and breaks critical "
-                f"chain identification",
+                f"chain identification (a duration-0 milestone is exempt)",
                 task_ids=[tid],
             )
         for rr in t.resource_ids:

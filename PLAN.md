@@ -307,13 +307,12 @@ handling are documented in `docs/buffer-sizing.md` (written first,
   and uses CAP. Buffers remain manually resizable in our-planner before
   execution mode.
 
-## Phase 7 — Guaranteed single termination point + milestone tasks (planned 2026-07-29)
+## Phase 7 — Guaranteed single termination point + milestone tasks — done
 
-Status: reviewed and planned with our-planner (real scenario: a project
-network that didn't converge to one endpoint - the user had to hand-build
-a terminating task, and invent a fake resource for it, to work around
-both gaps below). No code yet - this section is the agreed design to
-build against.
+Status: implemented and tested (real scenario: a project network that
+didn't converge to one endpoint - the user had to hand-build a
+terminating task, and invent a fake resource for it, to work around both
+gaps below).
 
 ### Problem 1: an unprotected merge into "the project end" leaves a task disconnected
 
@@ -380,39 +379,51 @@ already prepared for this, only validation is blocking it.
   after this phase, but the checker shouldn't rely on that being true
   forever.
 
-### Scope (once implementation starts)
+### Implementation
 
-- `validate.py`: `E_BAD_DURATION`'s `d < 1` check becomes `d < 0`
-  (0 explicitly allowed); `E_NO_RESOURCE` skipped when the task's
-  effective duration (same `optimal_duration` / `ceil(realistic/2)` logic
-  `Task.duration` already uses) is 0.
-- `build.py`: `finish_needed` computed from `merges` (all of them), not
-  just `buffered`; a new pass over `unprotected` merges with `join=None`
-  appends a plain (non-`:FB`) token into `merge_links["FINISH"]` for each
-  one's attach task - `out_preds("FINISH", last_cc)` already merges
-  `merge_links.get("FINISH", [])` into `FINISH`'s predecessor string, so
-  no change needed there once the entries exist.
-- `check.py`: new connectivity check - walk predecessor links (FS and
-  buffer types alike) from every task/buffer row and confirm each one has
-  a path to a critical-chain row (or is one itself). New issue code, e.g.
-  `E_DISCONNECTED_TASK`.
-- Golden tests: existing goldens have no zero-slack sink tasks, so should
-  stay byte-identical. New tests needed for: a zero-slack independent
-  task getting connected to a synthesized `FINISH` instead of dropped; a
-  0-duration/0-resource milestone task passing validation; `check_schedule`
-  catching a hand-tampered disconnected task via the new rule; a milestone
-  used as an explicit project terminus (predecessor of nothing, everything
-  else's chain feeds into it) producing the same single-termination-point
-  shape as today's implicit case.
+- `validate.py`: `E_BAD_DURATION`'s `d < 1` check became `d < 0` (0
+  explicitly allowed, message updated to say so); a new `is_milestone =
+  why is None and d == 0` gate skips `E_NO_RESOURCE` only for a cleanly-
+  parsed zero duration - a bad/fractional value that also happens to be
+  `< 1` still gets no free pass.
+- `build.py`: `finish_needed = any(mg["join"] is None for mg in merges)`
+  (was `buffered` only). A new pass over `unprotected` appends each
+  `join=None` merge's attach task directly into `merge_links["FINISH"]`
+  (a plain token, no `:FB` - there was no room for a buffer);
+  `out_preds("FINISH", last_cc)` already folds `merge_links["FINISH"]`
+  into `FINISH`'s predecessor string, so no further change was needed
+  there.
+- `check.py`: new check 13, `E_DISCONNECTED_TASK`. Builds a reverse
+  predecessor graph (`preds_of`) from every row's own predecessor links
+  (falling back to the input task's `predecessor_notation()` when a row
+  carries none, same fallback check 3 already uses), then walks backward
+  from the critical-chain row ids (which include `FINISH` when present) -
+  this closure is exactly the set of rows that feed forward into the
+  critical chain, transitively, through any mix of FS/buffer links. Any
+  `type == "task"` row outside that closure and not itself critical is
+  flagged. O(V+E), one pass.
+- Golden tests: all 20 stayed byte-identical - no existing project has a
+  zero-slack sink task, so `finish_needed`'s widened condition never
+  fires on them.
+- New tests: `tests/test_phase7_milestones.py` (7 tests) - a milestone
+  passing validation; the ordinary (duration > 0, no resource) case still
+  rejected; a negative duration still rejected (only exactly 0 is a
+  milestone); the zero-slack sink scenario reproduced directly and
+  asserted to connect to a synthesized `FINISH` via a plain link, passing
+  `check_schedule`; an explicit user-authored milestone terminus produces
+  the same single-project-buffer shape as the implicit case;
+  `check_schedule` catching a hand-tampered fully-orphaned row via
+  `E_DISCONNECTED_TASK`; and a no-false-positive check that the
+  legitimate zero-slack unbuffered link into `FINISH` does *not* trip the
+  new rule.
 
 ### Versioning
 
-Milestone support (problem 2) only loosens validation - safe as a minor
-change on its own. The connectivity fix (problem 1) changes `build_schedule`'s
-output for the specific edge case it was silently getting wrong (a
-previously-disconnected task now gets connected) - a correctness fix, not
-just a loosened acceptance rule. Bundled together: **minor** bump (new
-capability present), same reasoning as Phase 5.
+Minor bump when released (same reasoning as Phase 5): milestone support
+only loosens validation, but the connectivity fix changes
+`build_schedule`'s output for the specific edge case it was silently
+getting wrong (a previously-disconnected task now gets connected) - a
+correctness fix, not just a loosened acceptance rule.
 
 ## Cross-cutting
 

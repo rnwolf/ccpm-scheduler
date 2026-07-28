@@ -48,6 +48,11 @@ Checks (issue codes in brackets):
      buffer. A direct edge is accepted only when there is zero room for a
      buffer (the flagged effectively-critical case).
      [E_BYPASS, E_UNBUFFERED_MERGE]
+ 13. Connectivity: every task must reach the critical chain, directly or
+     through a chain of FS/buffer links. Checks 1-12 catch malformed or
+     misrouted edges; this catches a task with no path to anywhere — the
+     last line of defense against a build.py bug leaving work orphaned.
+     [E_DISCONNECTED_TASK]
 
 Exit code 0 = valid, 1 = violations found (printed to stdout).
 """
@@ -375,6 +380,36 @@ def check_schedule(schedule: Schedule, network: Network) -> ValidationReport:
                 "E_FB_ANCHOR",
                 f"{fb.id}: end {fb.finish} not anchored to a critical-chain task start (its protected successor)",
                 task_ids=[fb.id],
+            )
+
+    # 13. connectivity: every task must reach the critical chain, directly
+    # or through a chain of FS/buffer links. Walk backward from the
+    # critical-chain rows (which include the FINISH milestone when
+    # present) over predecessor edges - this is exactly the set of rows
+    # that feed forward into the critical chain, transitively.
+    critical_ids = {tid for tid, r in rows.items() if r.type == "task" and r.chain == "critical"}
+    preds_of = defaultdict(list)
+    for tid, r in rows.items():
+        pred_spec = r.predecessor_ids
+        if not pred_spec and tid in tasks:
+            pred_spec = tasks[tid].predecessor_notation()
+        for pid, _ltype, _lag in _parse_links(pred_spec or ""):
+            if pid in rows:
+                preds_of[tid].append(pid)
+    reaches_critical, stack = set(critical_ids), list(critical_ids)
+    while stack:
+        cur = stack.pop()
+        for p in preds_of.get(cur, ()):
+            if p not in reaches_critical:
+                reaches_critical.add(p)
+                stack.append(p)
+    for tid, r in rows.items():
+        if r.type == "task" and r.chain != "critical" and tid not in reaches_critical:
+            err(
+                "E_DISCONNECTED_TASK",
+                f"{tid}: does not reach the critical chain via any FS/buffer "
+                f"link path — isolated from the rest of the network",
+                task_ids=[tid],
             )
 
     return rep
