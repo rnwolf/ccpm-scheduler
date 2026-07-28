@@ -103,11 +103,12 @@ When embedding `ccpm-scheduler` into custom UIs or agent applications, inspect `
 | `E_UNKNOWN_PRED` | Error | Task references a predecessor ID that does not exist. |
 | `E_MALFORMED_LINK` | Error | Predecessor link syntax is invalid (e.g. `A:XX`). |
 | `E_CYCLE` | Error | Circular dependency detected (cycle path provided in message). |
-| `E_BAD_DURATION` | Error | Task duration is non-numeric or less than 1 (`< 1`). |
+| `E_BAD_DURATION` | Error | Task duration is non-numeric or negative (`< 0`). `0` is allowed — it marks a milestone task. |
 | `E_FRACTIONAL_DURATION` | Error | Task duration is fractional (v1 requires integer working days). |
 | `E_FRACTIONAL_CAPACITY` | Error | Resource capacity is fractional (v1 requires integer units). |
-| `E_FRACTIONAL_ALLOCATION` | Error | Task allocates partial resource capacity (e.g. `0.5`). |
-| `E_NO_RESOURCE` | Error | Task has no resources assigned (cannot contend for leveling). |
+| `E_BAD_ALLOCATION` | Error | Task's per-resource allocation (units of that resource's daily capacity consumed) is non-numeric or `<= 0`. |
+| `E_ALLOCATION_EXCEEDS_CAPACITY` | Error | Task's allocation of a resource exceeds that resource's own capacity — unsatisfiable even alone. |
+| `E_NO_RESOURCE` | Error | Task has no resources assigned (cannot contend for leveling). Exempt for a duration-`0` milestone task. |
 | `E_UNKNOWN_RESOURCE` | Error | Task assigned to a resource ID not listed in resources. |
 | `E_BAD_CAPACITY` | Error | Resource capacity is less than 1 (`< 1`). |
 | `E_CAL_BAD_ROW` | Error | Calendar window contains unparseable values. |
@@ -115,5 +116,8 @@ When embedding `ccpm-scheduler` into custom UIs or agent applications, inspect `
 | `E_CAL_EMPTY_RANGE` | Error | Calendar window `from >= to`. |
 | `E_CAL_NEG_CAPACITY` | Error | Calendar window capacity is less than 0 (`< 0`). |
 | `E_CAL_OVERLAP` | Error | Overlapping calendar windows for the same resource. |
-| `W_CAPACITY_GT1` | Warning | Resource capacity is greater than 1 (`> 1`) (unusual in CCPM environments). |
+| `W_CAPACITY_GT1` | Warning | Resource capacity is greater than 1 (`> 1`) — a pooled resource, shared across concurrent tasks or units within one task. |
 | `W_NON_FS_LINK` | Warning | Non-Finish-to-Start link used (SS, FF, SF). |
+| `W_LEGACY_COLUMNS` | Warning | Input CSV uses legacy column names (`predecessors`/`resources` instead of `predecessor_ids`/`resource_ids`). |
+
+These are `validate_network`'s own codes. `check_schedule` re-verifies a *produced* schedule against its source network and reports its own separate set of codes (e.g. `E_ARITHMETIC`, `E_LINK_VIOLATION`, `E_OVERLOAD`, `E_PB_COUNT`, `E_DISCONNECTED_TASK`) — see the `check.py` module docstring for the full list.

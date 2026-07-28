@@ -17,13 +17,19 @@ Defines project tasks, duration estimates, dependencies, and resource assignment
 |---|---|---|---|
 | `id` | **Yes** | String | Unique task ID (e.g. `T1`, `design`). |
 | `name` | No | String | Human-readable name (defaults to `id`). |
-| `realistic_duration` | No* | Integer | Duration estimate including safety (working days >= 1). |
-| `optimal_duration` | No* | Integer | Padding-free aggressive duration estimate. |
-| `predecessors` | No | String | Semicolon-separated predecessor link string (e.g. `T1`, `T1:SS+2`, `T2:FF`). |
-| `resources` | **Yes** | String | Semicolon-separated resource IDs assigned to task (at least 1 required). |
+| `realistic_duration` | No* | Integer | Duration estimate including safety (working days; `0` marks a milestone, see below). |
+| `optimal_duration` | No* | Integer | Padding-free aggressive duration estimate (`0` marks a milestone). |
+| `predecessor_ids` | No | String | Semicolon-separated predecessor link string (e.g. `T1`, `T1:SS+2`, `T2:FF`). |
+| `resource_ids` | **Yes**† | String | Semicolon-separated resource IDs assigned to task (at least 1 required). |
 | `url` | No | String | Optional web URL (passed through to HTML interactive graph and Gantt). |
 
 *\*At least one of `realistic_duration` or `optimal_duration` must be specified. If `optimal_duration` is omitted, it defaults to `ceil(realistic_duration / 2)`.*
+
+*†Not required for a milestone task (duration `0`) — see below.*
+
+**Legacy column names**: `predecessors` and `resources` are still accepted as aliases for `predecessor_ids` and `resource_ids` (and `duration`/`duration_safe`/`duration_aggressive` for `realistic_duration`/`optimal_duration`), but using them raises a `W_LEGACY_COLUMNS` warning — new files should use the `_ids` names above. The alias only applies when the current column is absent; if both are present, the current name wins.
+
+**Milestone tasks**: a task whose duration resolves to exactly `0` is a milestone (a phase gate, a project terminus, an "all done" marker) and is exempt from the "at least 1 resource" rule — it contends for nothing and takes no time. This is the same convention `ccpm-scheduler`'s own internal `FINISH` node uses; see [Network Layout: Guaranteed Single Termination Point](network-layout.md#guaranteed-single-termination-point) for how it's scheduled and merged. A negative or non-numeric duration is still rejected — only exactly `0` qualifies.
 
 **Dependency Link Notation**:
 - `A` or `A:FS`: Finish-to-Start link (task starts after `A` finishes).
@@ -103,10 +109,10 @@ The generated resource-leveled and buffered schedule.
 
 | Column | Description |
 |---|---|
-| `id` | Task or buffer ID (e.g. `T1`, `PB`, `FB_T2`). |
+| `id` | Task or buffer ID (e.g. `T1`, `PB`, `FB_T2`). May include the synthetic `FINISH` milestone — see [Guaranteed Single Termination Point](network-layout.md#guaranteed-single-termination-point). |
 | `name` | Row display name. |
-| `type` | Row type: `task`, `project_buffer`, or `feeding_buffer`. |
-| `chain` | Chain assignment: `critical`, `feeding-1`, `feeding-2`, or `none`. |
+| `type` | Row type: `task` (`FINISH` is a `type: task` row too — duration `0`, no resources), `project_buffer`, or `feeding_buffer`. |
+| `chain` | Chain assignment: `critical`, `feeding-1`, `feeding-2`, or `none`. `FINISH`, when present, is always `critical`. |
 | `start` | Scheduled start day offset. |
 | `finish` | Scheduled finish day offset. |
 | `duration` | Scheduled (optimal) duration in working days. |
