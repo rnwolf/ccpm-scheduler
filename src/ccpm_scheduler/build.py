@@ -330,23 +330,9 @@ def serial_horizon(net, ids, dur):
     return t + lags
 
 
-def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) -> BuildResult:
-    """Build the CCPM schedule for a (validated) network.
-
-    `buffer_method` sizes both buffer types: "cap" (default), "hchain", or
-    "rsem" — see docs/buffer-sizing.md. Resolution: explicit argument, else
-    the network's own buffer_method (JSON exchange key), else "cap".
-
-    Returns the schedule rows, the summary markdown, and build statistics.
-    Raises CcpmError when the network is unschedulable or malformed.
-    """
-    method = buffer_method or network.buffer_method or DEFAULT_BUFFER_METHOD
-    if method not in BUFFER_METHODS:
-        raise CcpmError(f"unknown buffer method {method!r} (choose from {', '.join(BUFFER_METHODS)})")
-    net = Net(network)
-    ids = list(net.T)
-    dur = {i: net.T[i]["dur"] for i in ids}
-    delta = {i: net.T[i]["delta"] for i in ids}
+def _resolve_deadline(net, ids, dur):
+    """Search deadlines from the critical length up for the first one
+    try_schedule can satisfy, capped by serial_horizon."""
     T0 = 0
     start = None
     for T in range(serial_horizon(net, ids, dur) + 1):
@@ -356,9 +342,59 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
             break
     if start is None:
         raise CcpmError("no feasible schedule found (check the calendar leaves room for every task)")
-    fin = {i: start[i] + dur[i] for i in ids}
+    return T0, start
 
-    # ---- critical chain ----
+
+def _try_shift(net, dur, cc_set, start, ids, members, d):
+    """Shift chain members d days earlier, dragging non-critical external
+    predecessors along (leveling semantics). Returns the full map of new
+    starts, or None if blocked by a CC task, the calendar, day 0, or
+    resource capacity."""
+    new = {m: start[m] - d for m in members}
+    queue = list(members)
+    while queue:
+        t = queue.pop()
+        t_start = new.get(t, start[t])
+        t_fin = t_start + dur[t]
+        for p, lt, lag in net.T[t]["links"]:
+            if lt == "FS":
+                bound = t_start - lag - dur[p]
+            elif lt == "SS":
+                bound = t_start - lag
+            elif lt == "FF":
+                bound = t_fin - lag - dur[p]
+            else:  # SF
+                bound = t_fin - lag
+            if new.get(p, start[p]) > bound:
+                if p in cc_set:
+                    return None  # critical chain tasks never move
+                while bound >= 0 and not net.cal_ok(p, bound):
+                    bound -= 1
+                if bound < 0:
+                    return None
+                new[p] = bound
+                queue.append(p)
+    for m, s in new.items():
+        if not net.cal_ok(m, s):
+            return None
+    demand = defaultdict(lambda: defaultdict(float))
+    for i in ids:
+        s = new.get(i, start[i])
+        for r in net.T[i]["res"]:
+            for dd in range(s, s + dur[i]):
+                demand[r][dd] += net.T[i]["qty"][r]
+    for r in demand:
+        for dd, n in demand[r].items():
+            if n > net.cap_on(r, dd):
+                return None
+    return new
+
+
+def _find_critical_chain(net, ids, start, fin):
+    """Walk backward from the latest-finishing task, at each step picking
+    the eligible predecessor/resource-mate with the smallest reach — the
+    resource-linked longest path through the network."""
+
     def is_pred(x, cur):
         return any(p == x for p, _, _ in net.T[cur]["links"])
 
@@ -397,9 +433,13 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
         cc.append(nxt)
         cur = nxt
     cc.reverse()
-    cc_set = set(cc)
+    return cc, set(cc)
 
-    # ---- feeding chains ----
+
+def _find_feeding_chains(net, ids, cc_set, start, dur):
+    """Group non-critical tasks into feeding chains, each running back from
+    a tail (a task that joins the critical chain, or a sink) through its
+    longest non-critical backward path."""
     noncc = [i for i in ids if i not in cc_set]
     tails = []
     for t in noncc:
@@ -435,8 +475,13 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
             chain.append(cur)
             assigned.add(cur)
         chains.append({"tasks": list(reversed(chain)), "tail": tail, "join": join})
+    return noncc, chains
 
-    # ---- buffers ----
+
+def _place_buffers(net, chains, cc, cc_set, dur, delta, method, start, fin, ids):
+    """Size the project buffer and every feeding-chain buffer, shifting each
+    chain as early as it can go (in topological order, so a chain feeding
+    another shifts first) to make room. Mutates start/fin in place."""
     last_cc_fin = max(fin[i] for i in cc)
     pb_size = buffer_size(method, cc, dur, delta)
     for ch in chains:
@@ -460,50 +505,6 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
             ordered.extend(remaining)
             break
 
-    def try_shift(members, d):
-        """Shift chain members d days earlier, dragging non-critical external
-        predecessors along (leveling semantics). Returns the full map of new
-        starts, or None if blocked by a CC task, the calendar, day 0, or
-        resource capacity."""
-        new = {m: start[m] - d for m in members}
-        queue = list(members)
-        while queue:
-            t = queue.pop()
-            t_start = new.get(t, start[t])
-            t_fin = t_start + dur[t]
-            for p, lt, lag in net.T[t]["links"]:
-                if lt == "FS":
-                    bound = t_start - lag - dur[p]
-                elif lt == "SS":
-                    bound = t_start - lag
-                elif lt == "FF":
-                    bound = t_fin - lag - dur[p]
-                else:  # SF
-                    bound = t_fin - lag
-                if new.get(p, start[p]) > bound:
-                    if p in cc_set:
-                        return None  # critical chain tasks never move
-                    while bound >= 0 and not net.cal_ok(p, bound):
-                        bound -= 1
-                    if bound < 0:
-                        return None
-                    new[p] = bound
-                    queue.append(p)
-        for m, s in new.items():
-            if not net.cal_ok(m, s):
-                return None
-        demand = defaultdict(lambda: defaultdict(float))
-        for i in ids:
-            s = new.get(i, start[i])
-            for r in net.T[i]["res"]:
-                for dd in range(s, s + dur[i]):
-                    demand[r][dd] += net.T[i]["qty"][r]
-        for r in demand:
-            for dd, n in demand[r].items():
-                if n > net.cap_on(r, dd):
-                    return None
-        return new
-
     for ch in ordered:
         members = ch["tasks"]
         size = buffer_size(method, members, dur, delta)
@@ -513,7 +514,7 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
         if want <= 0:
             continue
         for d in range(want, 0, -1):
-            new = try_shift(members, d)
+            new = _try_shift(net, dur, cc_set, start, ids, members, d)
             if new is not None:
                 for m, s in new.items():
                     start[m] = s
@@ -522,19 +523,25 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
 
     if min(start.values()) < 0:
         raise ValueError("Scheduled start time cannot be negative")
+    return last_cc_fin, pb_size
 
-    # ---- chain labels ----
+
+def _label_chains(chains):
     chain_label = {}
     for n, ch in enumerate(sorted(chains, key=lambda c: (c["anchor"], c["tail"])), 1):
         ch["n"] = n
         for m in ch["tasks"]:
             chain_label[m] = f"feeding-{n}"
+    return chain_label
 
-    # ---- merge points: EVERY edge from non-critical work into the critical
-    # chain (or to the project end) is a merge and gets its own feeding
-    # buffer. Chain-tail merges are sized on the chain; extra edges (a task
-    # that also feeds the chain elsewhere, like a shared prefix) are sized
-    # on the feeder's backward non-critical closure. ----
+
+def _compute_merges(net, noncc, cc_set, chains, dur, delta, method, start, fin, last_cc_fin, ids):
+    """EVERY edge from non-critical work into the critical chain (or to the
+    project end) is a merge and gets its own feeding buffer. Chain-tail
+    merges are sized on the chain; extra edges (a task that also feeds the
+    chain elsewhere, like a shared prefix) are sized on the feeder's
+    backward non-critical closure."""
+
     def back_closure(x):
         seen, stack = {x}, [x]
         while stack:
@@ -557,7 +564,7 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
             size = buffer_size(method, closure, dur, delta)
             want = fin[x] - (start[j] - size)
             for d in range(max(want, 0), 0, -1):
-                new = try_shift(closure, d)
+                new = _try_shift(net, dur, cc_set, start, ids, closure, d)
                 if new is not None:
                     for m, s in new.items():
                         start[m] = s
@@ -597,7 +604,25 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
             # there was no room for one) instead of leaving it dangling.
             merge_links["FINISH"].append(mg["attach"])
 
-    # ---- emit schedule.csv ----
+    return merges, buffered, unprotected, finish_needed, merge_links, reroute
+
+
+def _emit_schedule(
+    net,
+    ids,
+    start,
+    fin,
+    dur,
+    cc,
+    cc_set,
+    chain_label,
+    buffered,
+    finish_needed,
+    merge_links,
+    reroute,
+    last_cc_fin,
+    pb_size,
+):
     def out_preds(tid, base):
         toks = [
             t
@@ -674,14 +699,13 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
             "url": "",
         }
     )
-    schedule = Schedule(rows=[ScheduleRow(**r) for r in rows])
+    return Schedule(rows=[ScheduleRow(**r) for r in rows])
 
-    # ---- summary.md ----
+
+def _build_summary(net, title, cc, dur, fin, last_cc_fin, pb_size, promise, method, buffered, unprotected):
     def link(i):
         n = f"{i} {net.T[i]['name']}"
         return f"[{n}]({net.T[i]['url']})" if net.T[i]["url"] else n
-
-    promise = last_cc_fin + pb_size
 
     def derived_count(members):
         """Tasks whose Δ is a mechanical 50% assumption, not an estimate."""
@@ -740,6 +764,56 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
         "a buffer runs dry. Work the critical chain relay-runner style: "
         "hand off immediately, no multitasking."
     )
+    return "\n".join(L) + "\n"
+
+
+def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) -> BuildResult:
+    """Build the CCPM schedule for a (validated) network.
+
+    `buffer_method` sizes both buffer types: "cap" (default), "hchain", or
+    "rsem" — see docs/buffer-sizing.md. Resolution: explicit argument, else
+    the network's own buffer_method (JSON exchange key), else "cap".
+
+    Returns the schedule rows, the summary markdown, and build statistics.
+    Raises CcpmError when the network is unschedulable or malformed.
+    """
+    method = buffer_method or network.buffer_method or DEFAULT_BUFFER_METHOD
+    if method not in BUFFER_METHODS:
+        raise CcpmError(f"unknown buffer method {method!r} (choose from {', '.join(BUFFER_METHODS)})")
+    net = Net(network)
+    ids = list(net.T)
+    dur = {i: net.T[i]["dur"] for i in ids}
+    delta = {i: net.T[i]["delta"] for i in ids}
+    T0, start = _resolve_deadline(net, ids, dur)
+    fin = {i: start[i] + dur[i] for i in ids}
+
+    cc, cc_set = _find_critical_chain(net, ids, start, fin)
+    noncc, chains = _find_feeding_chains(net, ids, cc_set, start, dur)
+    last_cc_fin, pb_size = _place_buffers(net, chains, cc, cc_set, dur, delta, method, start, fin, ids)
+    chain_label = _label_chains(chains)
+    merges, buffered, unprotected, finish_needed, merge_links, reroute = _compute_merges(
+        net, noncc, cc_set, chains, dur, delta, method, start, fin, last_cc_fin, ids
+    )
+    schedule = _emit_schedule(
+        net,
+        ids,
+        start,
+        fin,
+        dur,
+        cc,
+        cc_set,
+        chain_label,
+        buffered,
+        finish_needed,
+        merge_links,
+        reroute,
+        last_cc_fin,
+        pb_size,
+    )
+    promise = last_cc_fin + pb_size
+    summary_markdown = _build_summary(
+        net, title, cc, dur, fin, last_cc_fin, pb_size, promise, method, buffered, unprotected
+    )
 
     stats = BuildStats(
         deadline=T0,
@@ -755,7 +829,7 @@ def build_schedule(network: Network, title="CCPM schedule", buffer_method=None) 
     )
     return BuildResult(
         schedule=schedule,
-        summary_markdown="\n".join(L) + "\n",
+        summary_markdown=summary_markdown,
         title=title,
         stats=stats,
     )
