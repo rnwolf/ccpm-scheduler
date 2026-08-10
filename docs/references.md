@@ -53,6 +53,9 @@ This page provides a curated list of books, articles, web resources, and video l
 - **[TOCICO: Critical Chain Project Management (CCPM) Playlist](https://www.youtube.com/watch?v=5Ag5tLgGpE4&list=PLeqtKZRLau4Cnzo3i7hEFZ7Es1fSi97Hi)**  
   Official conference presentations, webinars, and case studies on CCPM implementation, multi-project environments, and buffer tracking from TOCICO.
 
+- **Marris Consulting. [Critical Chain Project Management Overview](https://www.youtube.com/watch?v=oTtj8FrOlpI)**  
+  An overview video introducing Critical Chain Project Management concepts and implementation.
+
 ---
 
 ## Related Projects & Tools
