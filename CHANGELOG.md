@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.13.0 - 2026-08-10
 ### Added
 - Optional `emails` column on `resources.csv` (and `emails` key on JSON
   resources) so a resource — a person or a team — carries one or more
