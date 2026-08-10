@@ -162,6 +162,23 @@ prek run --all-files
 - **Linter & Formatter**: `ruff` (fast linting and code formatting).
 - **Pre-commit Hooks**: `prek` (verifies ruff rules before git commits).
 
+### Repowise (AI Codebase Index)
+
+This repo is indexed by [Repowise](https://repowise.dev) for AI coding assistants (see `.claude/CLAUDE.md`). It's a standalone CLI, **not a Python dependency** — `uv sync` won't install it; get it separately if you use Claude Code or another Repowise-aware assistant here.
+
+```bash
+# One-time setup (per clone)
+repowise init --yes
+
+# Optional: keep the index and coverage data in sync automatically after each commit
+repowise hook install
+```
+
+- Not required to build, test, or contribute — skip it if you don't use an AI assistant against this repo.
+- The installed `post-commit` hook runs in the background and is silent/no-op if `repowise` isn't on your `PATH`, so it's safe for contributors who haven't installed it.
+- It re-indexes structure and git history (`repowise update`) and re-ingests coverage (`repowise coverage add`, reading whatever `coverage.xml`/`.coverage` is on disk) after every commit — run `uv run pytest` before committing so the ingested coverage reflects your change.
+- Hook scripts live under `.git/hooks/`, which git doesn't track — each contributor who wants this installs it locally with the command above.
+
 ---
 
 ## Feedback, Suggestions & Issues
