@@ -67,10 +67,7 @@ def _as_whole(value):
     return None, "bad"
 
 
-def validate_network(net: Network) -> ValidationReport:
-    rep = ValidationReport()
-
-    # ---- resources ----
+def _validate_resources(net: Network, rep: ValidationReport) -> dict:
     caps = {}
     for r in net.resources:
         rid = r.id
@@ -106,8 +103,10 @@ def validate_network(net: Network) -> ValidationReport:
                 resource_ids=[rid],
             )
         caps[rid] = cap if cap is not None else 1
+    return caps
 
-    # ---- tasks ----
+
+def _validate_tasks(net: Network, caps: dict, rep: ValidationReport) -> dict:
     ids, preds = set(), {}
     for t in net.tasks:
         if t.id in ids:
@@ -194,8 +193,10 @@ def validate_network(net: Network) -> ValidationReport:
                     task_ids=[tid],
                     resource_ids=[rr],
                 )
+    return preds
 
-    # ---- cycles ----
+
+def _check_cycles(preds: dict, rep: ValidationReport) -> None:
     WHITE, GREY, BLACK = 0, 1, 2
     color, stack = defaultdict(int), []
 
@@ -222,7 +223,8 @@ def validate_network(net: Network) -> ValidationReport:
         if color[tid] == WHITE:
             dfs(tid)
 
-    # ---- calendar ----
+
+def _validate_calendar(net: Network, caps: dict, rep: ValidationReport) -> None:
     seen = defaultdict(list)
     for w in net.calendar:
         rid = w.resource_id
@@ -265,6 +267,14 @@ def validate_network(net: Network) -> ValidationReport:
                     resource_ids=[rid],
                 )
         seen[rid].append((lo, hi))
+
+
+def validate_network(net: Network) -> ValidationReport:
+    rep = ValidationReport()
+    caps = _validate_resources(net, rep)
+    preds = _validate_tasks(net, caps, rep)
+    _check_cycles(preds, rep)
+    _validate_calendar(net, caps, rep)
 
     # ---- structure ----
     has_succ = {p for links in preds.values() for p in links}
