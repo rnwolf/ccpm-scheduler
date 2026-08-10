@@ -7,7 +7,8 @@ CSV input columns:
                 (legacy aliases accepted: duration_safe -> realistic_duration,
                 duration_aggressive -> optimal_duration, duration ->
                 realistic_duration, predecessors/resources -> *_ids)
-  resources.csv id, name, capacity, url (optional)
+  resources.csv id, name, capacity, url (optional), emails (optional -
+                one or more addresses separated by ',' or ';')
   calendar.csv  resource_id, from, to, capacity   (half-open [from, to))
 
 JSON exchange format (network_from_json / network_to_json):
@@ -20,7 +21,8 @@ JSON exchange format (network_from_json / network_to_json):
          "resources": ["blue"],           # or {"blue": 1.0} with allocations
          "url": ""}
       ],
-      "resources": [{"id": "blue", "name": "Blue", "capacity": 1, "url": ""}],
+      "resources": [{"id": "blue", "name": "Blue", "capacity": 1, "url": "",
+                      "emails": ["blue-team@example.com"]}],
       "calendar":  [{"resource_id": "green", "from": 2, "to": 4, "capacity": 0}],
       "buffer_method": "cap"    # optional: cap | hchain | rsem
     }
@@ -62,6 +64,18 @@ INPUT_LINK_TYPES = ("FS", "SS", "FF", "SF")
 def split_tokens(s):
     """Split on semicolons, commas, and whitespace."""
     return [x for x in (s or "").replace(";", " ").replace(",", " ").split() if x]
+
+
+def parse_email_list(s):
+    """Split a resources.csv 'emails' cell (or JSON string) into a list.
+
+    Only ',' and ';' are separators - unlike split_tokens, whitespace inside
+    a token is kept, since some mail clients render addresses as
+    "Name <addr@example.com>".
+    """
+    if isinstance(s, list):
+        return [str(x).strip() for x in s if str(x).strip()]
+    return [x.strip() for x in re.split(r"[,;]", s or "") if x.strip()]
 
 
 def parse_resource_tokens(s):
@@ -232,6 +246,7 @@ def load_resources(path) -> list[Resource]:
             name=r.get("name"),
             capacity=1 if r.get("capacity") in (None, "") else parse_number(r.get("capacity")),
             url=r.get("url", "") or "",
+            emails=parse_email_list(r.get("emails")),
         )
         for r in _read_csv(path)[0]
     ]
@@ -317,6 +332,7 @@ def network_from_json(data) -> Network:
                 name=r.get("name"),
                 capacity=1 if raw_cap in (None, "") else parse_number(raw_cap),
                 url=r.get("url", "") or "",
+                emails=parse_email_list(r.get("emails")),
             )
         )
 
@@ -354,7 +370,9 @@ def network_to_json(net: Network) -> dict:
             d["resources"] = {rid: t.allocations.get(rid, 1) for rid in t.resource_ids}
         out["tasks"].append(d)
     for r in net.resources:
-        out["resources"].append({"id": r.id, "name": r.name, "capacity": r.capacity, "url": r.url})
+        out["resources"].append(
+            {"id": r.id, "name": r.name, "capacity": r.capacity, "url": r.url, "emails": list(r.emails)}
+        )
     if net.has_calendar or net.calendar:
         out["calendar"] = [
             {

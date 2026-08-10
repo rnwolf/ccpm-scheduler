@@ -46,6 +46,7 @@ Defines available resources and their default capacity.
 | `name` | No | String | Resource name (defaults to `id`). |
 | `capacity` | No | Integer | Concurrent capacity limit per day (default: `1`). |
 | `url` | No | String | Optional detail URL. |
+| `emails` | No | String | Contact address(es), for execution-phase communication. A resource may be a person or a team; separate multiple addresses with `,` or `;`. |
 
 #### `calendar.csv` (Optional)
 Overrides resource capacity over half-open day intervals `[from, to)`.
@@ -67,7 +68,7 @@ The single JSON document format consolidates tasks, resources, calendar, and set
 {
   "buffer_method": "cap",
   "resources": [
-    { "id": "dev", "name": "Lead Developer", "capacity": 1 },
+    { "id": "dev", "name": "Lead Developer", "capacity": 1, "emails": ["dev@example.com"] },
     { "id": "designer", "name": "UI Designer", "capacity": 1 }
   ],
   "calendar": [

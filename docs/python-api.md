@@ -74,6 +74,7 @@ Dataclass representing one project task.
 - `id: str`
 - `name: str | None`
 - `capacity: object` (integer capacity per day, default `1`)
+- `emails: list[str]` (contact address(es) for execution-phase communication; parsed from a `,`/`;`-separated `emails` CSV cell)
 
 ### `ValidationReport`
 - `ok: bool`: True if there are zero errors (warnings are permitted).

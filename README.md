@@ -124,7 +124,7 @@ if report.ok:
   - `optimal_duration`: Padding-free duration. If omitted, the classic 50% safety cut is applied automatically.
   - `predecessor_ids`: Semicolon-separated links (`A`, `A:SS+2`, `A:FF`, `A:SF`).
   - `resource_ids`: Semicolon-separated resource IDs assigned to the task.
-- **`resources.csv`**: `id, name, capacity, url (optional)` (capacity defaults to 1).
+- **`resources.csv`**: `id, name, capacity, url (optional), emails (optional)` (capacity defaults to 1; `emails` holds one or more contact addresses separated by `,` or `;`, for use during project execution).
 - **`calendar.csv`** (optional): `resource_id, from, to, capacity`: Overrides resource capacity on half-open day intervals `[from, to)`.
 
 ### Output Format

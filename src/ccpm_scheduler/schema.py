@@ -142,6 +142,14 @@ NETWORK_SCHEMA = {
                     "its allocation - Phase 5).",
                 },
                 "url": {"type": "string"},
+                "emails": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Contact address(es) for this resource "
+                    "(a person or a team) - relevant during execution, not "
+                    "scheduling. The equivalent CSV notation is a "
+                    "','/';'-separated list in the 'emails' column.",
+                },
             },
         },
         "window": {

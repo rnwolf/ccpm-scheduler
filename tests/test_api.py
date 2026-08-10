@@ -429,6 +429,50 @@ def test_report_json_shape():
     assert j["issues"][0]["task_ids"] == ["A"]
 
 
+def test_resource_emails_default_empty():
+    from ccpm_scheduler import Resource
+
+    assert Resource(id="r1").emails == []
+
+
+def test_load_resources_parses_comma_and_semicolon_emails(tmp_path):
+    from ccpm_scheduler import load_resources
+
+    csv_path = tmp_path / "resources.csv"
+    csv_path.write_text(
+        "id,name,capacity,emails\n"
+        "solo,Solo,1,alice@example.com\n"
+        'team,Team,2,"bob@example.com, carol@example.com"\n'
+        "crew,Crew,3,dave@example.com;erin@example.com\n"
+        "none,None,1,\n"
+    )
+    resources = {r.id: r for r in load_resources(csv_path)}
+    assert resources["solo"].emails == ["alice@example.com"]
+    assert resources["team"].emails == ["bob@example.com", "carol@example.com"]
+    assert resources["crew"].emails == ["dave@example.com", "erin@example.com"]
+    assert resources["none"].emails == []
+
+
+def test_network_json_roundtrips_resource_emails():
+    net = network_from_json(
+        {
+            "tasks": [{"id": "A", "optimal_duration": 1, "resources": ["r1"]}],
+            "resources": [
+                {"id": "r1", "emails": ["a@example.com", "b@example.com"]},
+                {"id": "r2", "emails": "c@example.com;d@example.com"},
+            ],
+        }
+    )
+    by_id = {r.id: r for r in net.resources}
+    assert by_id["r1"].emails == ["a@example.com", "b@example.com"]
+    assert by_id["r2"].emails == ["c@example.com", "d@example.com"]
+
+    data = network_to_json(net)
+    resources = {r["id"]: r for r in data["resources"]}
+    assert resources["r1"]["emails"] == ["a@example.com", "b@example.com"]
+    assert resources["r2"]["emails"] == ["c@example.com", "d@example.com"]
+
+
 def test_importing_library_does_not_pull_matplotlib():
     import subprocess
     import sys

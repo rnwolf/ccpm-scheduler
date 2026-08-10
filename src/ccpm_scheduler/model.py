@@ -114,6 +114,11 @@ class Resource:
     name: str | None = None
     capacity: object = 1
     url: str = ""
+    # Contact address(es) for the resource (a person or a team of several) -
+    # relevant during CCPM execution, not scheduling itself. A CSV "emails"
+    # cell may hold several addresses separated by ',' or ';'; this field
+    # always holds the parsed list.
+    emails: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         if self.name is None:
