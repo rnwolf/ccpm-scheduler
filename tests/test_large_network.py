@@ -35,7 +35,7 @@ def generate_100_task_network() -> Network:
 
         # Assign resources based on task index
         res_index = (i % 5) + 1
-        res_ids = {f"r{res_index}"}
+        res_ids = [f"r{res_index}"]
 
         # Build dependencies: linear main chain plus parallel feeding chains
         links = []

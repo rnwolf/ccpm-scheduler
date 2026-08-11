@@ -33,6 +33,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 from . import __version__, io
 from .build import build_schedule
@@ -42,7 +43,7 @@ from .schema import SCHEMAS
 from .validate import report_lines, validate_network
 
 
-def _fail_usage(parser, message):
+def _fail_usage(parser: argparse.ArgumentParser, message: str) -> NoReturn:
     parser.error(message)  # prints usage + message to stderr, exits 2
 
 

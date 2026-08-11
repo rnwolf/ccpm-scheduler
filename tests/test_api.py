@@ -304,6 +304,7 @@ def test_check_catches_tampering():
     net = load("example")
     result = build_schedule(net, title="example")
     row = result.schedule.row("B")
+    assert row is not None
     row.start -= 3  # violate precedence with A and overlap resources
     row.finish -= 3
     report = check_schedule(result.schedule, net)

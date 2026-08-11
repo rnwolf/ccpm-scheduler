@@ -35,6 +35,7 @@ ccpm_scheduler.plot.
 import math
 import sys
 from collections import defaultdict
+from typing import TypedDict
 
 from . import io
 from .model import (
@@ -58,6 +59,21 @@ BUFFER_METHOD_LABELS = {
 }
 
 
+class TaskWork(TypedDict):
+    """One task's working state inside Net.T."""
+
+    name: str | None
+    dur: int
+    realistic: int | None
+    delta: int
+    stated: bool
+    links: list[tuple[str, str, int]]
+    predstr: str
+    res: list[str]
+    qty: dict[str, float]
+    url: str
+
+
 def buffer_size(method, members, dur, delta):
     """Size one buffer over its protected chain — see docs/buffer-sizing.md.
     Never returns less than 1: a zero-length buffer protects nothing (the
@@ -75,7 +91,7 @@ class Net:
     """The engine's working view of a Network."""
 
     def __init__(self, network: Network):
-        self.T = {}  # tid -> dict(name, dur, links, res, qty, url, predstr)
+        self.T: dict[str, TaskWork] = {}  # tid -> dict(name, dur, links, res, qty, url, predstr)
         for t in network.tasks:
             try:
                 dur = t.duration
@@ -627,79 +643,73 @@ def _emit_schedule(
         toks = [
             t
             for t in (base or "").replace(";", " ").replace(",", " ").split()
-            if not (LINK_RE.match(t) and LINK_RE.match(t).group("id") in reroute.get(tid, ()))
+            if not ((m := LINK_RE.match(t)) and m.group("id") in reroute.get(tid, ()))
         ]
         return ";".join(toks + merge_links.get(tid, []))
 
-    rows = []
+    rows: list[ScheduleRow] = []
     for i in sorted(ids, key=lambda i: (start[i], fin[i], i)):
         rows.append(
-            {
-                "id": i,
-                "name": net.T[i]["name"],
-                "type": "task",
-                "chain": "critical" if i in cc_set else chain_label.get(i, "none"),
-                "start": start[i],
-                "finish": fin[i],
-                "duration": dur[i],
-                "realistic_duration": net.T[i]["realistic"],
-                "resource_ids": io.render_resource_tokens(net.T[i]["res"], net.T[i]["qty"]),
-                "predecessor_ids": out_preds(i, net.T[i]["predstr"]),
-                "url": net.T[i]["url"],
-            }
+            ScheduleRow(
+                id=i,
+                name=net.T[i]["name"] or i,
+                type="task",
+                chain="critical" if i in cc_set else chain_label.get(i, "none"),
+                start=start[i],
+                finish=fin[i],
+                duration=dur[i],
+                realistic_duration=net.T[i]["realistic"],
+                resource_ids=io.render_resource_tokens(net.T[i]["res"], net.T[i]["qty"]),
+                predecessor_ids=out_preds(i, net.T[i]["predstr"]),
+                url=net.T[i]["url"],
+            )
         )
     for mg in buffered:
         f0 = fin[mg["attach"]]
         rows.append(
-            {
-                "id": mg["id"],
-                "name": f"Feeding buffer {mg['id'][2:]}",
-                "type": "feeding_buffer",
-                "chain": chain_label.get(mg["attach"], "none"),
-                "start": f0,
-                "finish": mg["anchor"],
-                "duration": mg["anchor"] - f0,
-                "resource_ids": "",
-                "predecessor_ids": f"{mg['attach']}:FB",
-                "url": "",
-            }
+            ScheduleRow(
+                id=mg["id"],
+                name=f"Feeding buffer {mg['id'][2:]}",
+                type="feeding_buffer",
+                chain=chain_label.get(mg["attach"], "none"),
+                start=f0,
+                finish=mg["anchor"],
+                duration=mg["anchor"] - f0,
+                predecessor_ids=f"{mg['attach']}:FB",
+            )
         )
     last_cc = max(cc, key=lambda i: fin[i])
     if finish_needed:
         # zero-duration milestone on the critical chain: end-running feeding
         # buffers merge here, and the project buffer hangs off it alone
         rows.append(
-            {
-                "id": "FINISH",
-                "name": "Finish",
-                "type": "task",
-                "chain": "critical",
-                "start": last_cc_fin,
-                "finish": last_cc_fin,
-                "duration": 0,
-                "resource_ids": "",
-                "predecessor_ids": out_preds("FINISH", last_cc),
-                "url": "",
-            }
+            ScheduleRow(
+                id="FINISH",
+                name="Finish",
+                type="task",
+                chain="critical",
+                start=last_cc_fin,
+                finish=last_cc_fin,
+                duration=0,
+                predecessor_ids=out_preds("FINISH", last_cc),
+            )
         )
         pb_pred = "FINISH:PB"
     else:
         pb_pred = f"{last_cc}:PB"
     rows.append(
-        {
-            "id": "PB",
-            "name": "Project buffer",
-            "type": "project_buffer",
-            "chain": "critical",
-            "start": last_cc_fin,
-            "finish": last_cc_fin + pb_size,
-            "duration": pb_size,
-            "resource_ids": "",
-            "predecessor_ids": pb_pred,
-            "url": "",
-        }
+        ScheduleRow(
+            id="PB",
+            name="Project buffer",
+            type="project_buffer",
+            chain="critical",
+            start=last_cc_fin,
+            finish=last_cc_fin + pb_size,
+            duration=pb_size,
+            predecessor_ids=pb_pred,
+        )
     )
-    return Schedule(rows=[ScheduleRow(**r) for r in rows])
+    return Schedule(rows=rows)
 
 
 def _build_summary(net, title, cc, dur, fin, last_cc_fin, pb_size, promise, method, buffered, unprotected):
