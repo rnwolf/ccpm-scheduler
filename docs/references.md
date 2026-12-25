@@ -56,6 +56,11 @@ This page provides a curated list of books, articles, web resources, and video l
 - **Marris Consulting. [Critical Chain Project Management Overview](https://www.youtube.com/watch?v=oTtj8FrOlpI)**  
   An overview video introducing Critical Chain Project Management concepts and implementation.
 
+- **Marris Consulting. From Gantt to Fever Chart (animation)**  
+  Follows a five-task critical chain from start to finish, showing how task delays consume the project buffer and how that plots on the fever chart. Created by Philip Marris and reproduced here with permission.
+
+    ![Animation by Marris Consulting: as tasks on a critical chain Gantt chart run late, the project buffer is consumed and the fever chart moves from green to red, then recovers to finish before the due date](assets/how-ccpm-works-animation.gif)
+
 ---
 
 ## Related Projects & Tools
