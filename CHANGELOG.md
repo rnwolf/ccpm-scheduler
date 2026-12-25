@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+
+## 0.14.0 - 2026-12-25
 ### Changed
 - Minimum supported Python is now 3.11 (was 3.10, which reached end of
   life in October 2026).
+
+### Fixed
+- A task with a blank `name` now shows its `id` as the name in the built
+  schedule, as documented. Previously the name was left empty.
 
 ## 0.13.0 - 2026-08-10
 ### Added
