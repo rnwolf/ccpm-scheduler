@@ -3,7 +3,7 @@ name = "ccpm-scheduler"
 version = "0.13.0"
 description = "Deterministic Critical Chain Project Management (CCPM) scheduler: validate a project network, build a resource-leveled buffered schedule, verify it, and plot a buffer-aware Gantt chart. Library + CLI, designed for both humans and AI agents."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 authors = [
@@ -33,7 +33,7 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.15.22",
     "ty>=0.0.70",
-    "zensical>=0.0.51",
+    "zensical>=0.1.8",
 ]
 
 [project.scripts]
@@ -47,8 +47,8 @@ build-backend = "hatchling.build"
 packages = ["src/ccpm_scheduler"]
 
 [tool.ruff]
-# Target Python 3.10 or newer
-target-version = "py310"
+# Target Python 3.11 or newer
+target-version = "py311"
 
 # Allow lines to be up to 120 characters long
 line-length = 120
