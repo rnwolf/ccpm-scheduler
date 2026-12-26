@@ -46,6 +46,18 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/ccpm_scheduler"]
 
+[tool.hatch.build.targets.sdist]
+# Allowlist, so untracked local files never end up in a hand-built sdist.
+# pyproject.toml, README.md, the licenses and .gitignore are added automatically.
+only-include = [
+    "src",
+    "tests",
+    "docs",
+    "CHANGELOG.md",
+    "uv.lock",
+    "zensical.toml",
+]
+
 [tool.ruff]
 # Target Python 3.11 or newer
 target-version = "py311"
